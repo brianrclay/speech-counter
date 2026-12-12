@@ -8,6 +8,9 @@ billing events. Keep that single feed. The app never emits a sale.
 
 ## Release baseline
 
+For the December 1 manual deployment, use the [release patch and checkout finder](release-notes/posthog/README.md)
+with the original production checkout. Applying both implementations would duplicate changes.
+
 This branch includes the demo, shared history, billing and sign-in flows from
 [the repository’s reviewed frontend](https://github.com/brianrclay/speech-counter/commit/3907168).
 It preserves the Lifetime promo-code field from the live checkout. It excludes the

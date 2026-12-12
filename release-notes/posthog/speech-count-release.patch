@@ -1,0 +1,534 @@
+diff --git a/account-page.js b/account-page.js
+index f7882b5..595e3a2 100644
+--- a/account-page.js
++++ b/account-page.js
+@@ -138,4 +138,5 @@
+             if (store.hasPending() && !confirm("Some changes haven't synced yet and will be lost if you log out now. Log out anyway?")) return;
+             await account.signOut({ removeLocal: true });
++            billing.track('sign_out');
+             render();
+         } finally {
+@@ -191,5 +192,5 @@
+         analyticsToggle.checked = localStorage.getItem('speech-counter:analytics') !== 'off';
+     } catch (err) {
+-        analyticsToggle.checked = true;
++        analyticsToggle.checked = false;
+     }
+     analyticsToggle.addEventListener('change', () => {
+diff --git a/account.html b/account.html
+index 7daa179..3a14690 100644
+--- a/account.html
++++ b/account.html
+@@ -4,5 +4,5 @@
+ <head>
+     <meta charset="UTF-8">
+-    <script src="analytics.js?v=20261001-posthog"></script>
++    <script src="analytics.js?v=20261212"></script>
+     <!-- Slide direction for the page transition: tabs are ordered
+          board -> students -> account, so arriving from a later tab slides back. -->
+diff --git a/analytics.js b/analytics.js
+index acdd863..6ef1c02 100644
+--- a/analytics.js
++++ b/analytics.js
+@@ -20,9 +20,12 @@
+         'demo_view', 'demo_export', 'demo_cta_click',
+         'video_open', 'video_control', 'video_cta_click', 'video_plan_select', 'video_dismiss',
+-        'restore_purchases', 'redeem_code', 'sign_in', 'sign_out']);
++        'navigation_click', 'upgrade_click', 'manage_subscription_click', 'restore_click', 'sign_in_click',
++        'checkout_blocked', 'restore_purchases', 'redeem_code', 'sign_in', 'sign_out']);
+     const values = { platform: ['web', 'ios', 'android'], item_id: ['lifetime', 'monthly'],
+         experiment_id: ['web_default_plan_v1'], variant_id: ['monthly', 'lifetime'],
+         video_id: ['student_features'], video_variant: ['mobile', 'desktop'],
+         video_action: ['play', 'pause', 'replay', 'mute', 'unmute', 'seek', 'close'],
++        placement: ['inline', 'sticky', 'video'], destination: ['board', 'students', 'account'],
++        reason: ['store_unavailable', 'sign_in', 'already_active'],
+         stage: ['initialization', 'identity', 'payment', 'email', 'code'],
+         format: ['csv', 'json'], result: ['active', 'inactive'], source: ['board', 'students'] };
+@@ -63,4 +66,6 @@
+     }
+     function track(name, params = {}) {
++        if (disabled) return;
++        try { if (localStorage.getItem(KEY) === 'off') return; } catch (_) { return; }
+         if (trafficAllowed === null && eligible() && events.has(name)) {
+             if (waiting.length < 100) waiting.push([name, params]);
+@@ -84,9 +89,11 @@
+     const page = 'https://speechcount.com/' + (route === 'board' ? '' : route + '.html');
+     function sanitize(event) {
+-        if (!event || !enabled() || (!events.has(event.event) && event.event !== '$identify')) return null;
++        if (!event || !enabled() || (!events.has(event.event) && !['$identify', '$pageview', '$pageleave', 'visit_engaged'].includes(event.event))) return null;
+         const input = event.properties || {};
+         // PostHog requires its public project token on every event. This is
+         // the publishable ingestion key, never an account/session credential.
+-        const safe = { token: POSTHOG_KEY, platform: platform(), page: route, environment: 'production', instrumentation_version: 'posthog_v1', $current_url: page, $ip: null };
++        const safe = { token: POSTHOG_KEY, platform: platform(), page: route, environment: 'production', instrumentation_version: 'posthog_v1', measurement_revision: '20261212',
++            $current_url: page, $pathname: route === 'board' ? '/' : '/' + route + '.html',
++            $host: 'speechcount.com', $ip: null, $geoip_disable: true };
+         for (const [key, allowed] of Object.entries(values)) {
+             if (allowed.includes(input[key])) safe[key] = input[key];
+@@ -110,6 +117,8 @@
+         const id = window.SpeechStore?.session.get()?.userId;
+         const next = typeof id === 'string' && /^u_[a-f0-9]{32}$/.test(id) ? id : null;
+-        if (next === identified) return;
+-        if (identified) sdk.reset();
++        // A previous login may still be present when returning from another tab.
++        const previous = sdk.get_distinct_id?.();
++        if (next === identified && (!/^u_[a-f0-9]{32}$/.test(previous) || previous === next)) return;
++        if (identified || (/^u_[a-f0-9]{32}$/.test(previous) && previous !== next)) sdk.reset();
+         identified = next;
+         if (next) sdk.identify(next);
+@@ -138,12 +147,13 @@
+                 api_host: 'https://us.i.posthog.com', ui_host: 'https://us.posthog.com',
+                 persistence: 'localStorage', person_profiles: 'identified_only',
+-                autocapture: false, capture_pageview: false, capture_pageleave: false,
++                autocapture: false, capture_pageview: false, capture_pageleave: true,
+                 capture_dead_clicks: false, capture_heatmaps: false, capture_performance: false,
+                 capture_exceptions: false, disable_session_recording: true,
+                 enable_recording_console_log: false, disable_surveys: true,
+                 disable_external_dependency_loading: true, advanced_disable_flags: true,
+-                ip: false, before_send: sanitize,
++                ip: false, before_send: sanitize, save_campaign_params: false, save_referrer: false,
+                 loaded: (client) => {
+                     sdk = client;
++                    if (enabled() && client.has_opted_out_capturing?.()) client.opt_in_capturing();
+                     syncIdentity();
+                     while (pending.length && enabled()) {
+@@ -157,14 +167,77 @@
+     }
+     function init() { initGA(); initPostHog(); }
++    let viewed = false;
++    let engaged = false;
++    let timer;
++    let visibleSince;
++    let remaining = 10000;
++    function engage() {
++        if (engaged || !enabled() || document.hidden) return;
++        if (timer) clearTimeout(timer);
++        engaged = true;
++        posthogCall('capture', 'visit_engaged');
++    }
++    function view() {
++        if (timer) clearTimeout(timer);
++        if (!enabled()) return;
++        if (document.hidden) {
++            if (visibleSince != null) remaining -= Date.now() - visibleSince;
++            visibleSince = null;
++            return;
++        }
++        if (!viewed) {
++            viewed = true;
++            engaged = false;
++            remaining = 10000;
++            posthogCall('capture', '$pageview');
++            track('app_open');
++        }
++        visibleSince = Date.now();
++        if (!engaged && typeof setTimeout === 'function') timer = setTimeout(engage, remaining);
++    }
++    function stopMeasurement() {
++        if (timer) clearTimeout(timer);
++        visibleSince = null;
++        viewed = false;
++        pending.length = waiting.length = 0;
++    }
++    if (eligible() && document.addEventListener) {
++        document.addEventListener('visibilitychange', view);
++        window.addEventListener('pageshow', (event) => {
++            if (event.persisted && enabled()) {
++                viewed = engaged = false;
++                view();
++            }
++        });
++        document.addEventListener('click', (event) => {
++            if (!event.isTrusted || !enabled()) return;
++            if (event.target.closest('label')?.querySelector('#analytics-toggle')) return;
++            engage();
++            const link = event.target.closest('a, button');
++            if (!link) return;
++            if (link.matches('.tab')) {
++                const path = new URL(link.href, location.origin).pathname;
++                const destination = { '/': 'board', '/index.html': 'board', '/students.html': 'students', '/students': 'students', '/account.html': 'account', '/account': 'account' }[path];
++                if (destination) track('navigation_click', { destination });
++            } else if (link.matches('#manage-subscription, #billing-banner-link')) track('manage_subscription_click');
++            else if (link.matches('#account-signin, #paywall-signin-toggle')) track('sign_in_click');
++            else if (link.matches('#restore-purchases')) track('restore_click');
++            else if (route === 'account' && link.matches('a[href="./students.html"], a[href="/students"]')) track('upgrade_click');
++        }, true);
++    }
+     function setEnabled(value) {
+         disabled = !value;
+         try { localStorage.setItem(KEY, value ? 'on' : 'off'); } catch (_) { disabled = true; }
+-        window['ga-disable-' + ID] = !enabled();
+-        if (initialized) window.gtag('consent', 'update', { analytics_storage: enabled() ? 'granted' : 'denied' });
++        if (!disabled) return checkTrafficPolicy();
++        policyGeneration++;
++        trafficAllowed = false;
++        window['ga-disable-' + ID] = true;
++        if (initialized) window.gtag('consent', 'update', { analytics_storage: 'denied' });
++        stopMeasurement();
+         if (sdk) {
+-            if (enabled()) sdk.opt_in_capturing();
+-            else { pending.length = 0; sdk.opt_out_capturing(); sdk.reset(); identified = null; }
++            sdk.reset();
++            sdk.opt_out_capturing();
++            identified = null;
+         }
+-        init();
+     }
+     window.SpeechAnalytics = { track, enabled, setEnabled };
+@@ -172,6 +245,7 @@
+         const generation = ++policyGeneration;
+         trafficAllowed = null;
+-        if (!eligible()) return;
++        if (!eligible() || disabled) return;
+         try {
++            if (localStorage.getItem(KEY) === 'off') return;
+             const userId = window.SpeechStore?.session.get()?.userId || null;
+             const response = await fetch('https://speechcount.com/api/analytics-policy', {
+@@ -189,7 +263,10 @@
+         }
+         window['ga-disable-' + ID] = !enabled();
+-        if (!enabled()) { waiting.length = 0; pending.length = 0; return; }
++        if (!enabled()) { stopMeasurement(); return; }
++        if (initialized) window.gtag('consent', 'update', { analytics_storage: 'granted' });
++        if (sdk?.has_opted_out_capturing?.()) sdk.opt_in_capturing();
+         init();
+         syncIdentity();
++        view();
+         while (waiting.length && enabled()) { const [name, params] = waiting.shift(); track(name, params); }
+     }
+@@ -198,5 +275,5 @@
+     document.addEventListener?.('DOMContentLoaded', () => {
+         const ready = window.SpeechStore?.ready();
+-        Promise.resolve(ready).then(async () => { await checkTrafficPolicy(); track('app_open'); }).catch(() => {});
++        Promise.resolve(ready).then(checkTrafficPolicy).catch(() => {});
+     });
+     window.addEventListener('storage', (event) => {
+diff --git a/billing.js b/billing.js
+index 5923e8b..8f09fdf 100644
+--- a/billing.js
++++ b/billing.js
+@@ -271,5 +271,8 @@
+                 const existing = remember(await accountInfo(true));
+                 // Recover existing access without recording another purchase.
+-                if (existing.active) return existing;
++                if (existing.active) {
++                    track('checkout_blocked', { ...params, reason: 'already_active' });
++                    return existing;
++                }
+                 stage = 'payment';
+                 track('begin_checkout', params);
+@@ -292,5 +295,7 @@
+             await ready();
+             await accountInfo(true);
+-            return remember(await impl.restore());
++            const restored = remember(await impl.restore());
++            track('restore_purchases', { result: restored.active ? 'active' : 'inactive' });
++            return restored;
+         });
+     }
+diff --git a/demo.html b/demo.html
+index 9ec9021..e3fbb96 100644
+--- a/demo.html
++++ b/demo.html
+@@ -7,5 +7,5 @@
+     <title>Sample progress - Speech Count</title>
+     <meta name="description" content="Explore a fictional student's saved speech sessions and a sample progress export in Speech Count Pro.">
+-    <script src="analytics.js?v=20261001-posthog"></script>
++    <script src="analytics.js?v=20261212"></script>
+     <link href="./css/reset.css" rel="stylesheet">
+     <link href="./css/style.css?v=20261001-conversion" rel="stylesheet">
+diff --git a/feature-video.js b/feature-video.js
+index 1b3b25a..c71df25 100644
+--- a/feature-video.js
++++ b/feature-video.js
+@@ -62,5 +62,5 @@
+         dock.querySelector('.btn-primary').addEventListener('click', () => {
+             trackPurchase();
+-            billing.track('paywall_cta_click', { source: 'board', item_id: selected, platform: billing.platform() });
++            billing.track('paywall_cta_click', { placement: 'video', source: 'board', item_id: selected, platform: billing.platform() });
+             purchase(selected);
+         });
+@@ -84,5 +84,5 @@
+         const plan = dock.querySelector('.plan[aria-checked="true"]');
+         trackVideo('video_plan_select', { item_id: plan?.dataset.package });
+-        if (board) billing.track('select_plan', { source: 'board', item_id: plan?.dataset.package, platform: billing.platform() });
++        if (board) billing.track('select_plan', { placement: 'video', source: 'board', item_id: plan?.dataset.package, platform: billing.platform() });
+     }
+     dock.addEventListener('click', trackPlan);
+@@ -183,8 +183,10 @@
+             const pkg = packages.find(item => item.id === id);
+             if (!pkg) {
++                billing.track('checkout_blocked', { source: 'board', item_id: id, reason: 'store_unavailable' });
+                 status.textContent = 'This plan is unavailable right now. Choose the other plan or retry later.';
+                 return;
+             }
+             if (!window.SpeechAccount.session()) {
++                billing.track('checkout_blocked', { source: 'board', item_id: id, reason: 'sign_in' });
+                 close();
+                 window.SpeechSheet.open({ source: 'board', plan: dock.querySelector('[data-package="' + id + '"] .plan-body'), onSignedIn: () => purchase(id) });
+diff --git a/index.html b/index.html
+index 6b04cfe..0867c2b 100644
+--- a/index.html
++++ b/index.html
+@@ -4,5 +4,5 @@
+ <head>
+     <meta charset="UTF-8">
+-    <script src="analytics.js?v=20261001-posthog"></script>
++    <script src="analytics.js?v=20261212"></script>
+     <!-- Slide direction for the page transition: tabs are ordered
+          board -> students -> account, so arriving from a later tab slides back. -->
+@@ -236,5 +236,5 @@
+     <script src="./main.js"></script>
+     <script src="./sheet.js"></script>
+-    <script src="./feature-video.js?v=20261001-conversion"></script>
++    <script src="./feature-video.js?v=20261212"></script>
+ </body>
+
+diff --git a/ios/App/App/PrivacyInfo.xcprivacy b/ios/App/App/PrivacyInfo.xcprivacy
+index e665a26..0f00e7d 100644
+--- a/ios/App/App/PrivacyInfo.xcprivacy
++++ b/ios/App/App/PrivacyInfo.xcprivacy
+@@ -13,5 +13,5 @@
+ 			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+ 			<key>NSPrivacyCollectedDataTypeLinked</key>
+-			<false/>
++			<true/>
+ 			<key>NSPrivacyCollectedDataTypeTracking</key>
+ 			<false/>
+@@ -25,5 +25,5 @@
+ 			<string>NSPrivacyCollectedDataTypeDeviceID</string>
+ 			<key>NSPrivacyCollectedDataTypeLinked</key>
+-			<false/>
++			<true/>
+ 			<key>NSPrivacyCollectedDataTypeTracking</key>
+ 			<false/>
+diff --git a/main.js b/main.js
+index b956c52..65ba6af 100644
+--- a/main.js
++++ b/main.js
+@@ -180,4 +180,6 @@
+     }
+
++    // Measure activation once per board load. Never report individual trials or totals.
++    let counted = false;
+     function tick(row, kind, tickBtn) {
+         const { correct, incorrect } = getRowCounts(row);
+@@ -191,4 +193,8 @@
+         pushHistory({ type: 'tick', row, kind });
+         commitName(row);
++        if (!counted) {
++            counted = true;
++            window.SpeechAnalytics?.track('board_count');
++        }
+     }
+
+@@ -197,4 +203,5 @@
+         playExitThenRemove(row, () => {
+             pushHistory({ type: 'deleteRow', row, nextSibling });
++            window.SpeechAnalytics?.track('board_remove');
+             saveState();
+         });
+@@ -218,4 +225,5 @@
+         const action = history.pop();
+         if (!action) return;
++        window.SpeechAnalytics?.track('board_undo');
+
+         switch (action.type) {
+@@ -270,5 +278,4 @@
+             const kind = tickBtn.classList.contains('correct') ? 'correct' : 'incorrect';
+             tick(tickBtn.closest('.row'), kind, tickBtn);
+-            window.SpeechBilling.track('board_count', { source: 'board', platform: window.SpeechBilling.platform() });
+             return;
+         }
+@@ -457,4 +464,5 @@
+         playEnter(row);
+         pushHistory({ type: 'addRow', row });
++        window.SpeechAnalytics?.track('board_add');
+         saveState();
+     });
+@@ -473,4 +481,5 @@
+                     playEnter(freshRow);
+                     pushHistory({ type: 'clear', rows });
++                    window.SpeechAnalytics?.track('board_clear');
+                     saveState();
+                 }
+diff --git a/privacy.html b/privacy.html
+index 3f6437a..665294c 100644
+--- a/privacy.html
++++ b/privacy.html
+@@ -72,5 +72,5 @@
+
+         <h1>Privacy Policy</h1>
+-        <p class="updated">Effective and last updated: October 1, 2026</p>
++        <p class="updated">Effective and last updated: December 12, 2026</p>
+
+         <p>
+@@ -138,4 +138,7 @@
+             iOS/Android apps. We send predefined event names such as opening the app, using a tally
+             button, viewing a Pro offer, selecting a plan, and starting or completing checkout.
++            We record page views and exits, navigation choices and whether a visit includes an
++            interaction or at least ten seconds of visible time. We record the first tally per board
++            load without recording individual results.
+             These events include the platform, page, plan, and experiment assignment when applicable.
+             Student names, targets, tallies, results, notes, email addresses, sign-in codes, and tokens
+diff --git a/scripts/check-analytics.cjs b/scripts/check-analytics.cjs
+index 5407625..24880cc 100644
+--- a/scripts/check-analytics.cjs
++++ b/scripts/check-analytics.cjs
+@@ -42,6 +42,11 @@ for (const native of [false, true]) {
+     assert.equal(event.$set_once, undefined);
+     for (const key of ['email', 'student', 'value', '$referrer', '$set', 'arbitrary']) assert.equal(event.properties[key], undefined);
+-    for (const key of ['autocapture', 'capture_pageview', 'capture_pageleave', 'capture_exceptions', 'capture_performance', 'ip']) assert.equal(f.config[key], false);
++    for (const key of ['autocapture', 'capture_pageview', 'capture_exceptions', 'capture_performance', 'ip']) assert.equal(f.config[key], false);
+     assert.equal(f.config.disable_session_recording, true);
++    assert.equal(f.config.capture_pageleave, true);
++    for (const name of ['$pageview', 'app_open']) assert.equal(f.sent.filter(e => e.event === name).length, 1);
++    const leave = f.config.before_send({ event: '$pageleave', properties: { $current_url: 'private', $referrer: 'secret' } });
++    assert.equal(leave.properties.$current_url, 'https://speechcount.com/students.html');
++    assert.equal(leave.properties.$referrer, undefined);
+     assert.equal(f.config.before_send({ event: '$autocapture', properties: {} }), null);
+     assert.equal(Boolean(f.window.gtag), !native);
+diff --git a/students.html b/students.html
+index 01127dc..344a98e 100644
+--- a/students.html
++++ b/students.html
+@@ -4,5 +4,5 @@
+ <head>
+     <meta charset="UTF-8">
+-    <script src="analytics.js?v=20261001-posthog"></script>
++    <script src="analytics.js?v=20261212"></script>
+     <!-- Slide direction for the page transition: tabs are ordered
+          board -> students -> account, so arriving from a later tab slides back. -->
+@@ -362,6 +362,6 @@
+     <script src="./sheet.js"></script>
+     <script src="./student-history.js?v=20261001-history"></script>
+-    <script src="./students.js?v=20261001-history"></script>
+-    <script src="./feature-video.js?v=20261001-conversion"></script>
++    <script src="./students.js?v=20261212"></script>
++    <script src="./feature-video.js?v=20261212"></script>
+ </body>
+
+diff --git a/students.js b/students.js
+index 2ef7dfa..11c606c 100644
+--- a/students.js
++++ b/students.js
+@@ -288,4 +288,5 @@
+             }
+             store.students.remove(student.id);
++            billing.track('student_delete');
+             renderList();
+         },
+@@ -310,4 +311,5 @@
+         if (!confirm('Delete ' + who + detail + '? This cannot be undone.')) return;
+         ids.forEach((id) => store.students.remove(id));
++        billing.track('student_delete');
+         exitSelectMode();
+     });
+@@ -456,4 +458,5 @@
+     function setSort(mode) {
+         sortMode = mode;
++        billing.track('students_sort');
+         try {
+             localStorage.setItem(SORT_KEY, mode);
+@@ -531,4 +534,5 @@
+         const existing = store.students.findByName(name);
+         store.students.findOrCreate(name);
++        if (!existing) billing.track('student_create', { source: 'students' });
+         showAddStudent(false);
+         searchInput.value = '';
+@@ -548,4 +552,5 @@
+         }
+         store.students.rename(student.id, name);
++        billing.track('student_rename');
+         renderDetail(student.id);
+     });
+@@ -558,4 +563,5 @@
+         if (!confirm('Delete ' + student.name + detail + '? This cannot be undone.')) return;
+         store.students.remove(student.id);
++        billing.track('student_delete');
+         location.hash = '';
+     });
+@@ -577,4 +583,5 @@
+         const fields = historyUI.editFields(row);
+         store.sessions.update(id, fields);
++        billing.track('session_edit');
+
+         // If this session is still open on the board, keep the board's copy
+@@ -609,4 +616,5 @@
+             if (!confirm('Remove this session?')) return;
+             store.sessions.remove(row.dataset.sessionId);
++            billing.track('session_delete');
+             renderDetail(currentId);
+         }
+@@ -626,4 +634,5 @@
+
+     async function exportBackup() {
++        billing.track('export_data', { format: 'csv' });
+         const csv = store.exportCSV();
+         const filename = 'speech-count-' + new Date().toISOString().slice(0, 10) + '.csv';
+@@ -754,8 +763,10 @@
+             const pkg = offerings.find(p => p.id === packageId);
+             if (!pkg) {
++                billing.track('checkout_blocked', { source: 'students', item_id: packageId, reason: 'store_unavailable' });
+                 setPaywallStatus('This plan is unavailable right now. Choose the other plan or retry later.');
+                 return;
+             }
+             if (!account.session()) {
++                billing.track('checkout_blocked', { source: 'students', item_id: packageId, reason: 'sign_in' });
+                 const plan = planButtons.find(b => b.dataset.package === packageId);
+                 window.SpeechSheet.open({ source: 'students', plan: plan.querySelector('.plan-body'), onSignedIn: () => buy(packageId) });
+@@ -779,8 +790,15 @@
+     }
+
++    function placement(event) {
++        // The video restores the sticky dock before the buy handler runs.
++        const path = event.composedPath();
++        if (path.some(node => node.classList?.contains('feature-video-dialog'))) return 'video';
++        return path.some(node => node.classList?.contains('pro-purchase-dock')) ? 'sticky' : 'inline';
++    }
++
+     planButtons.forEach((button) => {
+-        button.addEventListener('click', () => {
++        button.addEventListener('click', (event) => {
+             selectPlan(button.dataset.package);
+-            billing.track('select_plan', { source: 'students', item_id: selectedPackage, platform: billing.platform() });
++            billing.track('select_plan', { placement: placement(event), source: 'students', item_id: selectedPackage, platform: billing.platform() });
+         });
+         button.addEventListener('keydown', (event) => {
+@@ -791,13 +809,13 @@
+             const next = group[(group.indexOf(button) + step + group.length) % group.length];
+             selectPlan(next.dataset.package);
+-            billing.track('select_plan', { source: 'students', item_id: selectedPackage, platform: billing.platform() });
++            billing.track('select_plan', { placement: placement(event), source: 'students', item_id: selectedPackage, platform: billing.platform() });
+             next.focus();
+         });
+     });
+
+-    buyButtons.forEach((button) => button.addEventListener('click', () => {
++    buyButtons.forEach((button) => button.addEventListener('click', (event) => {
+         // Count the user's intent even when sign-in or store loading blocks
+         // checkout. The sign-in callback deliberately does not emit again.
+-        billing.track('paywall_cta_click', { source: 'students', item_id: selectedPackage, platform: billing.platform() });
++        billing.track('paywall_cta_click', { placement: placement(event), source: 'students', item_id: selectedPackage, platform: billing.platform() });
+         buy(selectedPackage);
+     }));
+diff --git a/terms.html b/terms.html
+index ed60315..cd06dff 100644
+--- a/terms.html
++++ b/terms.html
+@@ -72,5 +72,5 @@
+
+         <h1>Terms of Use</h1>
+-        <p class="updated">Effective September 15, 2026</p>
++        <p class="updated">Effective December 12, 2026</p>
+
+         <p>
+@@ -102,5 +102,7 @@
+                 automatically unless cancelled at least 24 hours before the end of the current period.
+                 Manage or cancel it in your App Store or Google Play subscription settings, or from the
+-                Manage link on the Students page for web purchases.
++                Manage subscription link on the Account page for web purchases. Follow the provider's
++                steps to confirm cancellation. Closing checkout, turning off analytics, logging out,
++                deleting your account or uninstalling the app does not cancel an existing subscription.
+             </li>
+         </ul>
