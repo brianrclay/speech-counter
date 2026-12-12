@@ -11,7 +11,7 @@ const user = { userId: 'u_verified', email: 'teacher@example.com' };
 function device({ session = null, customers = new Set(), legacy = false } = {}) {
     let current = '$RCAnonymousID:device';
     let cached = null;
-    const calls = [];
+    const calls = [], events = [];
     const controls = { loginError: null, purchaseError: null, beforeLogin: null };
     if (legacy) customers.add(current);
     const info = () => ({
@@ -51,10 +51,11 @@ function device({ session = null, customers = new Set(), legacy = false } = {}) 
     };
     const window = {
         SpeechStore: store,
+        SpeechAnalytics: { track(name, fields) { events.push({ name, fields }); } },
         Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { Purchases } },
     };
     vm.runInNewContext(source, { window });
-    return { billing: window.SpeechBilling, calls, controls, setSession: (value) => { session = value; } };
+    return { billing: window.SpeechBilling, calls, events, controls, setSession: (value) => { session = value; } };
 }
 
 test('signed-out purchase and restore never open an Apple transaction', async () => {
@@ -126,4 +127,26 @@ test('Apple cancellation returns no entitlement and allows a retry', async () =>
     assert.equal(await d.billing.purchase(pkg), null);
     d.controls.purchaseError = null;
     assert.equal((await d.billing.purchase(pkg)).active, true);
+});
+
+test('checkout signals distinguish dismissal, failure, active returns and existing access', async () => {
+    const d = device({ session: user });
+    for (const error of [{ userCancelled: true }, { errorCode: 1 }]) {
+        d.controls.purchaseError = error;
+        assert.equal(await d.billing.purchase(pkg), null);
+    }
+    d.controls.purchaseError = Error('private billing message');
+    await assert.rejects(d.billing.purchase(pkg));
+    d.controls.purchaseError = null;
+    await d.billing.purchase(pkg);
+    await d.billing.purchase(pkg);
+    await d.billing.restore();
+    assert.deepEqual(d.events.map(e => e.name), [
+        'begin_checkout', 'checkout_cancel', 'begin_checkout', 'checkout_cancel',
+        'begin_checkout', 'checkout_error', 'begin_checkout', 'checkout_return',
+        'checkout_blocked', 'restore_purchases',
+    ]);
+    assert.equal(d.events[7].fields.result, 'active');
+    assert.equal(d.events[8].fields.reason, 'already_active');
+    assert.doesNotMatch(JSON.stringify(d.events), /private|u_verified|teacher/);
 });

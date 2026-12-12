@@ -137,6 +137,7 @@
             await window.SpeechSync.flush();
             if (store.hasPending() && !confirm("Some changes haven't synced yet and will be lost if you log out now. Log out anyway?")) return;
             await account.signOut({ removeLocal: true });
+            billing.track('sign_out');
             render();
         } finally {
             signoutBtn.disabled = false;
@@ -190,7 +191,7 @@
     try {
         analyticsToggle.checked = localStorage.getItem('speech-counter:analytics') !== 'off';
     } catch (err) {
-        analyticsToggle.checked = true;
+        analyticsToggle.checked = false;
     }
     analyticsToggle.addEventListener('change', () => {
         window.SpeechAnalytics?.setEnabled(analyticsToggle.checked);

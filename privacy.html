@@ -71,7 +71,7 @@
         <a class="back-link" href="./index.html">&larr; Back to Speech Count</a>
 
         <h1>Privacy Policy</h1>
-        <p class="updated">Effective and last updated: September 22, 2026</p>
+        <p class="updated">Effective and last updated: December 12, 2026</p>
 
         <p>
             This policy describes how Speech Count ("the app") handles information. It applies to the
@@ -80,7 +80,7 @@
 
         <h2>Information you enter</h2>
         <p>
-            Everything you type or tap - student names, target names, tallies, totals, and the saved
+            The practice data you enter - student names, target names, tallies, totals, and the saved
             session history for each student - is stored in your browser's or device's local storage, on
             your own device. The free board never sends any of it anywhere, and using it requires no name,
             email, or account. If you use the Export feature, the file it produces is created on your
@@ -132,24 +132,38 @@
 
         <h2>Analytics</h2>
         <p>
-            The app uses Google Analytics to understand, in aggregate, how the app is used - for example how
-            many people open it and which features are used - so we can improve it. Google Analytics
-            automatically collects usage and interaction data, along with information such as your approximate
-            location (derived from your IP address, which we ask Google to truncate), device and browser
-            type, and a pseudonymous identifier. This data is processed by Google on our behalf and is not
-            linked to your name, your email, or the student names, targets, tallies, or notes you enter in
-            the app. Google's advertising features are turned off.
+            We use PostHog on the web and iOS to see which screens people open, whether they interact
+            with them, which features and plans they choose, and where they leave checkout. For example,
+            we record when someone starts using the tally board without recording individual trials or
+            results. Usage events include the platform, time, a random identifier stored in your browser or
+            app, and a visit identifier. We do not send PostHog your name, email, account ID, student
+            details, notes, or form contents. We do not record your screen.
         </p>
         <p>
-            We do not use this data for advertising, and we do not sell it. For details on how Google handles
-            information collected through Analytics, see
-            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy
-                Policy</a> and
-            <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">How
-                Google uses information from sites or apps that use its services</a>. You can turn
-            analytics off at any time with the "Share usage analytics" switch on the Account page, on
-            the web and in the apps. Apart from the services described under Speech Count Pro above, no
-            other third-party service is used by the app.
+            On the web we also use Google Analytics. Google may collect usage and interaction data,
+            campaign information, approximate location based on your IP address, browser and device type,
+            and a pseudonymous identifier. Google's advertising features are turned off. Like other web
+            services, our analytics providers receive network information such as your IP address when
+            your device connects.
+        </p>
+        <p>
+            To stop sending usage events from this browser or app, turn off <strong>Share usage analytics</strong>
+            on the Account page. This clears the PostHog usage identifier on this device. The setting
+            applies separately to each browser and installation. It does not delete events already sent.
+        </p>
+        <p>
+            Separately, we use RevenueCat billing notifications to count purchases, renewals, cancellations,
+            refunds and expirations even when the app is closed. We send PostHog the event type, time,
+            platform, applicable plan and amount, and a code unique to each notification to avoid counting
+            it twice. We do not include transaction IDs or customer identifiers or link these reports
+            to device usage. Turning off usage analytics does not stop this separate billing reporting.
+        </p>
+        <p>
+            We do not sell this information or use it for advertising. See
+            <a href="https://posthog.com/privacy" target="_blank" rel="noopener">PostHog's Privacy Policy</a>,
+            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy Policy</a>
+            and <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">how
+            Google uses information from sites and apps</a>.
         </p>
 
         <h2>Data retention and your control</h2>

@@ -179,6 +179,8 @@
         saveState();
     }
 
+    // Measure activation once per board load. Never report individual trials or totals.
+    let counted = false;
     function tick(row, kind, tickBtn) {
         const { correct, incorrect } = getRowCounts(row);
         if (kind === 'correct') {
@@ -190,12 +192,17 @@
         hapticTap();
         pushHistory({ type: 'tick', row, kind });
         commitName(row);
+        if (!counted) {
+            counted = true;
+            window.SpeechAnalytics?.track('board_count');
+        }
     }
 
     function deleteRow(row) {
         const nextSibling = row.nextElementSibling;
         playExitThenRemove(row, () => {
             pushHistory({ type: 'deleteRow', row, nextSibling });
+            window.SpeechAnalytics?.track('board_remove');
             saveState();
         });
     }
@@ -217,6 +224,7 @@
     function undo() {
         const action = history.pop();
         if (!action) return;
+        window.SpeechAnalytics?.track('board_undo');
 
         switch (action.type) {
             case 'tick': {
@@ -455,6 +463,7 @@
         rowWrapper.appendChild(row);
         playEnter(row);
         pushHistory({ type: 'addRow', row });
+        window.SpeechAnalytics?.track('board_add');
         saveState();
     });
 
@@ -471,6 +480,7 @@
                     rowWrapper.appendChild(freshRow);
                     playEnter(freshRow);
                     pushHistory({ type: 'clear', rows });
+                    window.SpeechAnalytics?.track('board_clear');
                     saveState();
                 }
             });

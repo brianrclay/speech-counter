@@ -293,6 +293,7 @@
                 return;
             }
             store.students.remove(student.id);
+            billing.track('student_delete');
             renderList();
         },
     });
@@ -315,6 +316,7 @@
         const detail = sessionCount === 0 ? '' : ' and their ' + plural(sessionCount, 'session');
         if (!confirm('Delete ' + who + detail + '? This cannot be undone.')) return;
         ids.forEach((id) => store.students.remove(id));
+        billing.track('student_delete');
         exitSelectMode();
     });
 
@@ -473,6 +475,7 @@
 
     function setSort(mode) {
         sortMode = mode;
+        billing.track('students_sort');
         try {
             localStorage.setItem(SORT_KEY, mode);
         } catch (err) {
@@ -548,6 +551,7 @@
         }
         const existing = store.students.findByName(name);
         store.students.findOrCreate(name);
+        if (!existing) billing.track('student_create', { source: 'students' });
         showAddStudent(false);
         searchInput.value = '';
         renderList();
@@ -565,6 +569,7 @@
             return;
         }
         store.students.rename(student.id, name);
+        billing.track('student_rename');
         renderDetail(student.id);
     });
 
@@ -575,6 +580,7 @@
         const detail = summary.count === 0 ? '' : ' and their ' + plural(summary.count, 'session');
         if (!confirm('Delete ' + student.name + detail + '? This cannot be undone.')) return;
         store.students.remove(student.id);
+        billing.track('student_delete');
         location.hash = '';
     });
 
@@ -624,6 +630,7 @@
             incorrect: count(row.querySelector('.session-incorrect input')),
         };
         store.sessions.update(id, fields);
+        billing.track('session_edit');
 
         // If this session is still open on the board, keep the board's copy
         // in step so the next tap doesn't overwrite the edit.
@@ -656,6 +663,7 @@
         if (event.target.closest('.delete-row')) {
             if (!confirm('Remove this session?')) return;
             store.sessions.remove(row.dataset.sessionId);
+            billing.track('session_delete');
             renderDetail(currentId);
         }
     });
@@ -673,6 +681,7 @@
     });
 
     async function exportBackup() {
+        billing.track('export_data', { format: 'csv' });
         const csv = store.exportCSV();
         const filename = 'speech-count-' + new Date().toISOString().slice(0, 10) + '.csv';
         const capacitor = window.Capacitor;
@@ -740,7 +749,7 @@
             selectedPackage = billing.defaultPlan();
             selectPlan(selectedPackage);
             paywallViewed = true;
-            billing.track('paywall_view', { platform: billing.platform() });
+            billing.track('paywall_view', { item_id: selectedPackage, source: 'students' });
         }
         selectPlan(selectedPackage);
         // Records already on the device stay exportable after Pro lapses.
@@ -774,10 +783,12 @@
     async function buy(packageId) {
         const pkg = offerings.find((p) => p.id === packageId);
         if (!pkg) {
+            billing.track('checkout_blocked', { item_id: packageId, reason: 'store_unavailable' });
             setPaywallStatus("The store isn't available right now. Check your connection and try again.");
             return;
         }
         if (!account.session()) {
+            billing.track('checkout_blocked', { item_id: packageId, reason: 'sign_in' });
             const plan = planButtons.find((b) => b.dataset.package === packageId);
             window.SpeechSheet.open({ plan: plan.querySelector('.plan-body'), onSignedIn: () => buy(packageId) });
             return;
@@ -801,23 +812,35 @@
         }
     }
 
+    function placement(event) {
+        // The video restores the sticky dock before the buy handler runs.
+        const path = event.composedPath();
+        if (path.some(node => node.classList?.contains('feature-video-dialog'))) return 'video';
+        return path.some(node => node.classList?.contains('pro-purchase-dock')) ? 'sticky' : 'inline';
+    }
+
+    function choosePlan(event, item_id) {
+        selectPlan(item_id);
+        billing.track('select_plan', { item_id, placement: placement(event) });
+    }
+
     planButtons.forEach((button) => {
-        button.addEventListener('click', () => selectPlan(button.dataset.package));
+        button.addEventListener('click', (event) => choosePlan(event, button.dataset.package));
         button.addEventListener('keydown', (event) => {
             const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
             if (!step) return;
             event.preventDefault();
             const group = [...button.closest('.plans').querySelectorAll('.plan')];
             const next = group[(group.indexOf(button) + step + group.length) % group.length];
-            selectPlan(next.dataset.package);
+            choosePlan(event, next.dataset.package);
             next.focus();
         });
     });
 
-    buyButtons.forEach((button) => button.addEventListener('click', () => {
+    buyButtons.forEach((button) => button.addEventListener('click', (event) => {
         // Count the user's intent even when sign-in or store loading blocks
         // checkout. The sign-in callback deliberately does not emit again.
-        billing.track('paywall_cta_click', { item_id: selectedPackage, platform: billing.platform() });
+        billing.track('paywall_cta_click', { item_id: selectedPackage, placement: placement(event) });
         buy(selectedPackage);
     }));
 

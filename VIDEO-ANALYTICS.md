@@ -16,6 +16,6 @@ Parameters are restricted to known values: `video_id=student_features`, `source=
 
 Autoplay, price loading, initial/default plan selection, visibility pauses, and programmatic dialog restoration do not create click events. Seek records the committed change rather than every input tick. No student names, IDs, account details, URLs, or free text are included in these events.
 
-Tracking stays disabled on preview/local/native origins and when the user opts out. The GA allowlist also rejects unknown parameter values. No GA Admin reporting configuration or production ingestion was verified as part of this change; events will be sent by the production web build after deployment.
+GA stays web-only. Configured PostHog builds also measure iOS. Local web and preview origins and usage opt-outs suppress tracking. See [PostHog reporting](POSTHOG.md). The GA allowlist also rejects unknown parameter values. No GA Admin reporting configuration or production ingestion was verified as part of this change; events will be sent by the production web build after deployment.
 
 Validation: exercised the real player and analytics scripts against both HTML pages in an isolated DOM with production-origin configuration and no external script loading. Verified both video variants, each control action, selected-plan attribution, one video CTA and one general paywall CTA per purchase click, no attribution outside the dialog, and suppression on preview origins or opt-out. Existing plan experiment checks, JavaScript syntax checks, and static build also pass.

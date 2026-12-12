@@ -20,3 +20,11 @@ for (const entry of entries) {
 }
 
 console.log(`Built www/ from: ${entries.join(', ')}`);
+
+// The source and unconfigured builds make no PostHog requests.
+const config = require('../netlify/functions/lib/posthog.cjs')(process.env);
+if (config) {
+    const file = path.join(outDir, 'analytics.js');
+    const source = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, source.replace('/* POSTHOG_CONFIG */ null', JSON.stringify(config)));
+}

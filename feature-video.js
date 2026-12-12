@@ -40,7 +40,8 @@
     let opener;
     let dock;
     let anchor;
-    let selected = billing.defaultPlan ? billing.defaultPlan() : 'lifetime';
+    let selected = 'lifetime';
+    let offerViewed = false;
     let packages = [];
     let busy = false;
     if (board) {
@@ -59,7 +60,7 @@
         });
         dock.querySelector('.btn-primary').addEventListener('click', () => {
             trackPurchase();
-            billing.track('paywall_cta_click', { item_id: selected, platform: billing.platform() });
+            billing.track('paywall_cta_click', { placement: 'video', item_id: selected, platform: billing.platform() });
             purchase(selected);
         });
         select(selected);
@@ -80,6 +81,7 @@
         if (!dialog.open || !event.target.closest('.plan')) return;
         if (event.type === 'keydown' && !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
         const plan = dock.querySelector('.plan[aria-checked="true"]');
+        if (board) billing.track('select_plan', { item_id: plan?.dataset.package, placement: 'video' });
         trackVideo('video_plan_select', { item_id: plan?.dataset.package });
     }
     dock.addEventListener('click', trackPlan);
@@ -152,11 +154,13 @@
         const status = dock.querySelector('.paywall-status');
         const pkg = packages.find(item => item.id === id);
         if (!pkg) {
+            billing.track('checkout_blocked', { item_id: id, reason: 'store_unavailable' });
             status.textContent = "The store isn't available right now. Check your connection and try again.";
             loadPrices();
             return;
         }
         if (!window.SpeechAccount.session()) {
+            billing.track('checkout_blocked', { item_id: id, reason: 'sign_in' });
             close();
             window.SpeechSheet.open({ plan: dock.querySelector('[data-package="' + id + '"] .plan-body'), onSignedIn: () => purchase(id) });
             return;
@@ -210,6 +214,11 @@
             const premium = window.SpeechStore.entitlements.isPremium();
             dock.hidden = premium;
             dialog.classList.toggle('is-premium', premium);
+            if (!premium && !offerViewed) {
+                select(billing.defaultPlan());
+                offerViewed = true;
+                billing.track('paywall_view', { placement: 'video', item_id: selected, source: 'board' });
+            }
             if (!premium) loadPrices();
         }
     }

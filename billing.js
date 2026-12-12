@@ -251,17 +251,33 @@
 
     function purchase(pkg) {
         return serial(async () => {
-            await ready();
-            const existing = remember(await accountInfo(true));
+            const fields = { item_id: pkg.id, platform: platform() };
+            let existing;
+            try {
+                await ready();
+                existing = remember(await accountInfo(true));
+            } catch (err) {
+                track('checkout_blocked', { ...fields, reason: 'preflight' });
+                throw err;
+            }
             // Signing in may recover an existing purchase from another
             // device or alias a legacy anonymous purchase. Don't charge again.
-            if (existing.active) return existing;
-            track('begin_checkout', { item_id: pkg.id, platform: platform() });
+            if (existing.active) {
+                track('checkout_blocked', { ...fields, reason: 'already_active' });
+                return existing;
+            }
+            track('begin_checkout', fields);
             try {
                 const entitlement = remember(await impl.purchase(pkg));
+                // A store response is a funnel step. Only the webhook reports sales.
+                track('checkout_return', { ...fields, result: entitlement.active ? 'active' : 'inactive' });
                 return entitlement;
             } catch (err) {
-                if (cancelled(err)) return null;
+                if (cancelled(err)) {
+                    track('checkout_cancel', fields);
+                    return null;
+                }
+                track('checkout_error', fields);
                 throw err;
             }
         });
@@ -271,7 +287,9 @@
         return serial(async () => {
             await ready();
             await accountInfo(true);
-            return remember(await impl.restore());
+            const restored = remember(await impl.restore());
+            track('restore_purchases', { result: restored.active ? 'active' : 'inactive' });
+            return restored;
         });
     }
 

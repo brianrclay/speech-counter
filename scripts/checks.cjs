@@ -173,7 +173,8 @@ function ok(msg) { passed += 1; console.log('PASS', msg); }
     ok('a record committed after a poll shows up on the next poll (rev cursor, not timestamp)');
 
     // 17. tombstones carry no content and are compacted
-    const gone = { ...student('a', 'A'), name: 'Secret Name', deletedAt: '2026-09-02T00:00:00.000Z', updatedAt: '2026-09-02T00:00:00.000Z' };
+    const recent = new Date().toISOString();
+    const gone = { ...student('a', 'A'), name: 'Secret Name', deletedAt: recent, updatedAt: recent };
     await sync(req({ students: [gone] }, fresh), ctx);
     const stored = blobs.get('rosters|' + freshLogin.userId).value.students.find((s) => s.id === 'a');
     assert.equal(stored.name, '');

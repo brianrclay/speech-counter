@@ -33,11 +33,12 @@ does not emit another click. Views emit once per page load.
 Decide the sample size and minimum worthwhile lift before evaluating a winner;
 run across full weekly cycles and report uncertainty, not just which rate is
 larger. Check checkout-start rates as a secondary outcome. More clicks alone
-do not establish higher revenue. GA records usage, paywall views, plan choices,
-clicks, and checkout starts only. RevenueCat remains the separate source for
+do not establish higher revenue. GA records usage and checkout activity. See
+[PostHog reporting](POSTHOG.md) for the separate billing webhook.
+RevenueCat remains the source for
 purchases, renewals, refunds, and revenue. No purchase data or account-linked
 GA identifiers are synced between the services. There is no purchase-analytics
-consent prompt. Opt-outs and blockers are absent from analytics; results
+consent prompt. Opt-outs and blockers are absent from usage analytics; results
 represent measured visitors.
 
 ## Verification and stopping
