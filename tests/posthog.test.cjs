@@ -1,96 +1,184 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
 const fs = require('node:fs');
-const { webcrypto } = require('node:crypto');
-const config = require('../netlify/functions/lib/posthog.cjs');
-const source = fs.readFileSync(require.resolve('../analytics.js'), 'utf8');
-const target = config({ POSTHOG_PUBLIC_TOKEN: 'phc_test', POSTHOG_REGION: 'eu' });
-const key = 'speech-counter:analytics';
+const path = require('node:path');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const analytics = read('analytics.js');
+const sdk = read('node_modules/posthog-js/dist/array.js');
+const config = { token: 'phc_test', host: 'https://us.i.posthog.com' };
+const wait = () => new Promise(resolve => setImmediate(resolve));
 
-function app({ ios = false, hostname = ios ? 'localhost' : 'speechcount.com', off = false,
-    settings = target, blocked = false } = {}) {
-    const events = [], scripts = [], listeners = {};
-    const data = new Map(off ? [[key, 'off']] : []);
-    const storage = {
-        getItem(k) { if (blocked) throw Error(); return data.get(k) ?? null; },
-        setItem(k, v) { data.set(k, v); }, removeItem(k) { data.delete(k); },
-    };
-    function addEventListener(name, fn) { listeners[name] = fn; }
-    const document = { addEventListener, createElement: () => ({}), head: { appendChild: s => scripts.push(s) } };
-    const window = { addEventListener, Capacitor: { isNativePlatform: () => ios, getPlatform: () => 'ios' } };
-    let timer;
-    vm.runInNewContext(source.replace('/* POSTHOG_CONFIG */ null', JSON.stringify(settings)), {
-        window, document, localStorage: storage, sessionStorage: storage,
-        crypto: ios ? { getRandomValues: bytes => webcrypto.getRandomValues(bytes) } : webcrypto, URLSearchParams,
-        location: { protocol: ios ? 'capacitor:' : 'https:', hostname, pathname: '/students.html',
-            search: '?email=private', hash: '#private', origin: 'https://' + hostname },
-        setTimeout(fn, delay) { timer = { fn, delay }; }, clearTimeout() { timer = null; },
-        async fetch(url, options) { events.push({ url, ...options, ...JSON.parse(options.body) }); },
+async function app(t, { ios = false, page = 'students', preview = false, allowed = true,
+    optOut = false, configured = true } = {}) {
+    const origin = ios ? 'capacitor://localhost' : preview ? 'https://preview.netlify.app' : 'https://speechcount.com';
+    const dom = new JSDOM(read(page + '.html'), {
+        url: origin + '/' + page + '.html?email=private#student/private',
+        runScripts: 'outside-only', pretendToBeVisual: true,
     });
-    return { api: window.SpeechAnalytics, events, scripts, data, listeners, document, timer: () => timer };
+    const w = dom.window;
+    t.after(() => w.close());
+    const d = w.document;
+    const events = [];
+    const policyRequests = [];
+    const key = 'speech-counter:analytics';
+    if (ios) {
+        // JSDOM treats custom protocols as opaque. Capacitor provides web storage.
+        const storage = new JSDOM('', { url: 'https://localhost' }).window;
+        t.after(() => storage.close());
+        for (const name of ['localStorage', 'sessionStorage']) {
+            Object.defineProperty(w, name, { value: storage[name] });
+        }
+        w.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios' };
+    }
+    if (optOut) w.localStorage.setItem(key, 'off');
+    w.fetch = async url => {
+        policyRequests.push(url);
+        return { ok: true, json: async () => ({ enabled: allowed }) };
+    };
+    w.XMLHttpRequest.prototype.send = () => {};
+    w.navigator.sendBeacon = () => true;
+    w.scrollTo = w.HTMLElement.prototype.scrollIntoView = () => {};
+    w.matchMedia = () => ({ matches: true, addEventListener() {} });
+    w.ResizeObserver = w.IntersectionObserver = class { observe() {} };
+    w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
+    w.HTMLMediaElement.prototype.play = async () => {};
+    w.HTMLMediaElement.prototype.pause = () => {};
+    const append = d.head.appendChild.bind(d.head);
+    d.head.appendChild = node => {
+        if (node.src?.endsWith('/vendor/posthog.js')) {
+            w.eval(sdk);
+            const init = w.posthog.init.bind(w.posthog);
+            w.posthog.init = (token, options) => {
+                const sanitize = options.before_send;
+                options.before_send = event => {
+                    const safe = sanitize(event);
+                    if (safe) events.push(safe);
+                    return safe;
+                };
+                return init(token, options);
+            };
+            node.onload();
+        }
+        return append(node);
+    };
+    for (const tag of d.querySelectorAll('script[src]')) {
+        const file = tag.getAttribute('src').split('?')[0];
+        if (file === 'analytics.js') {
+            w.eval(analytics.replace('/* POSTHOG_CONFIG */ null', JSON.stringify(configured ? config : null)));
+        } else if (!ios) {
+            w.eval(read(file));
+            if (file.endsWith('billing.js')) Object.assign(w.SpeechBilling, {
+                refresh: async () => {}, offerings: async () => [{ id: 'monthly' }, { id: 'lifetime' }],
+            });
+        }
+    }
+    await wait();
+    return { w, events, policyRequests, click: selector => d.querySelector(selector).click(),
+        count: name => events.filter(e => e.event === name).length };
 }
 
-test('public project configuration fails closed', () => {
-    assert.equal(config({}), null);
-    assert.throws(() => config({ POSTHOG_PUBLIC_TOKEN: 'phx_secret', POSTHOG_REGION: 'us' }));
-    assert.throws(() => config({ POSTHOG_PUBLIC_TOKEN: 'phc_project', POSTHOG_REGION: 'other' }));
-    for (const setup of [{ hostname: 'preview.netlify.app' }, { ios: true, hostname: 'elsewhere' },
-        { blocked: true }, { settings: null }, { off: true }]) {
-        const b = app(setup);
-        b.api.track('begin_checkout');
-        assert.equal(b.events.length, 0);
-        assert.equal(b.timer(), undefined);
+for (const ios of [false, true]) test((ios ? 'iOS' : 'web') + ' sends safe events and respects opt-out', async t => {
+    const { w, events, count } = await app(t, { ios });
+    assert.equal(count('$pageview'), 1);
+    assert.equal(count('app_open'), 1);
+    assert.equal(Boolean(w.gtag), !ios);
+    w.SpeechAnalytics.track('purchase');
+    w.SpeechAnalytics.track('begin_checkout', { item_id: 'monthly', email: 'private', variant_id: 'private' });
+    assert.equal(count('purchase'), 0);
+    const last = events.at(-1).properties;
+    assert.equal(last.platform, ios ? 'ios' : 'web');
+    assert.equal(last.item_id, 'monthly');
+    assert.equal(last.instrumentation_version, 'posthog_v1');
+    assert.ok(last.$session_id);
+    assert.equal(last.$session_id, events[0].properties.$session_id);
+    assert.doesNotMatch(JSON.stringify(events), /private|student\//);
+    w.SpeechAnalytics.setEnabled(false);
+    const n = events.length;
+    w.SpeechAnalytics.track('board_add');
+    assert.equal(events.length, n);
+    w.SpeechAnalytics.setEnabled(true);
+    await wait();
+    w.SpeechAnalytics.track('board_add');
+    assert.equal(count('board_add'), 1);
+});
+
+test('previews, blocked traffic, opt-outs and missing configuration do not load PostHog', async t => {
+    for (const options of [{ preview: true }, { allowed: false }, { optOut: true }, { configured: false }]) {
+        const { w, events, policyRequests } = await app(t, options);
+        assert.equal(w.posthog, undefined);
+        assert.equal(events.length, 0);
+        assert.equal(policyRequests.length, options.allowed === false ? 1 : 0);
     }
 });
 
-for (const ios of [false, true]) test((ios ? 'iOS' : 'web') + ' uses safe fields, keeps one session and honors opt-out', () => {
-    const b = app({ ios });
-    assert.equal(b.scripts.length, ios ? 0 : 1);
-    b.api.track('purchase');
-    b.api.track('paywall_cta_click', { platform: 'android', email: 'private', item_id: 'monthly',
-        variant_id: 'private', placement: 'sticky' });
-    assert.deepEqual(b.events.map(e => e.event), ['$pageview', 'paywall_cta_click']);
-    const [view, click] = b.events;
-    assert.equal(click.url, 'https://eu.i.posthog.com/i/v0/e/');
-    assert.equal(click.credentials, 'omit');
-    assert.equal(click.referrerPolicy, 'no-referrer');
-    assert.equal(click.properties.platform, ios ? 'ios' : 'web');
-    assert.equal(click.properties.page, 'students');
-    assert.equal(click.properties.item_id, 'monthly');
-    assert.equal(click.properties.placement, 'sticky');
-    assert.equal(click.properties.$session_id, view.properties.$session_id);
-    assert.doesNotMatch(JSON.stringify(b.events), /private|@|#|\?/);
-    assert.equal(click.properties.$current_url, ios ? undefined : 'https://speechcount.com/students.html');
-    b.api.setEnabled(false);
-    assert.equal(b.data.has(key + ':visitor'), false);
-    assert.equal(b.timer(), null);
-    b.api.track('sign_in');
-    assert.equal(b.events.length, 2);
-    b.api.setEnabled(true);
-    assert.notEqual(b.events.at(-1).properties.distinct_id, view.properties.distinct_id);
-    b.data.set(key, 'off');
-    b.listeners.storage({ key });
-    assert.equal(b.timer(), null);
+for (const page of ['index', 'students']) test(page + ' records each purchase click once', async t => {
+    const { w, events, click, count } = await app(t, { page });
+    if (page === 'index') {
+        assert.equal(count('paywall_view'), 0);
+        click('.row:not(.template) .correct');
+        click('.row:not(.template) .incorrect');
+        assert.equal(count('board_count'), 1);
+    } else {
+        click('.plan[data-package="monthly"]');
+        click('#buy');
+        click('#sheet-close');
+        assert.equal(count('sign_in_cancel'), 1);
+        click('#sticky-buy');
+        click('#sheet-close');
+    }
+    click('[data-feature-video]');
+    await wait();
+    click('dialog .plan[data-package="monthly"]');
+    click('dialog .btn-primary');
+    assert.equal(count('paywall_view'), 1);
+    assert.equal(count('video_cta_click'), 1);
+    assert.deepEqual(events.filter(e => e.event === 'paywall_cta_click').map(e => e.properties.placement),
+        page === 'index' ? ['video'] : ['inline', 'sticky', 'video']);
+    w.dispatchEvent(new w.Event('pagehide'));
+    assert.equal(count('$pageleave'), 1);
 });
 
-test('bounce signals use visible time, trusted clicks, and idle session boundaries', () => {
-    const b = app();
-    assert.equal(b.timer().delay, 10000);
-    b.document.hidden = true;
-    b.listeners.visibilitychange();
-    assert.equal(b.timer(), null);
-    b.document.hidden = false;
-    b.listeners.visibilitychange();
-    b.timer().fn();
-    const target = { closest: s => s === 'label' ? null : target,
-        matches: s => s === '.tab', getAttribute: () => './account.html' };
-    b.listeners.click({ target, isTrusted: false });
-    b.listeners.click({ target, isTrusted: true });
-    assert.deepEqual(b.events.map(e => e.event), ['$pageview', 'visit_engaged', 'navigation_click']);
-    assert.equal(b.events.at(-1).properties.destination, 'account');
-    b.data.set(key + ':visit', b.events[0].properties.$session_id + ':1');
-    b.listeners.visibilitychange();
-    assert.equal(b.events.at(-1).event, '$pageview');
-    assert.notEqual(b.events.at(-1).properties.$session_id, b.events[0].properties.$session_id);
+test('hidden time is excluded and engagement is recorded once', async t => {
+    const { w, count } = await app(t);
+    const d = w.document;
+    let hidden = true;
+    Object.defineProperty(d, 'hidden', { get: () => hidden });
+    d.dispatchEvent(new w.Event('visibilitychange'));
+    const timers = new Map();
+    w.setTimeout = (callback, delay) => { timers.set(callback, delay); return callback; };
+    w.clearTimeout = callback => timers.delete(callback);
+    hidden = false;
+    d.dispatchEvent(new w.Event('visibilitychange'));
+    const [fn, delay] = [...timers][0];
+    assert.ok(delay > 0 && delay <= 10000);
+    hidden = true;
+    d.dispatchEvent(new w.Event('visibilitychange'));
+    assert.equal(timers.size, 0);
+    fn();
+    assert.equal(count('visit_engaged'), 0);
+    hidden = false;
+    d.dispatchEvent(new w.Event('visibilitychange'));
+    fn();
+    fn();
+    assert.equal(count('visit_engaged'), 1);
+    assert.equal(count('app_open'), 1);
+});
+
+test('the SDK uses only the Support ID and drops it on sign-out', async t => {
+    const { w, events } = await app(t, { ios: true });
+    const userId = 'u_' + 'f'.repeat(32);
+    let session = { userId, email: 'private@email.test', token: 'private-token' };
+    w.SpeechStore = { session: { get: () => session } };
+    w.dispatchEvent(new w.Event('speech:session'));
+    w.SpeechAnalytics.track('sign_in');
+    await wait();
+    assert.equal(events.at(-1).properties.distinct_id, userId);
+    session = null;
+    w.dispatchEvent(new w.Event('speech:session'));
+    await wait();
+    w.SpeechAnalytics.track('sign_out');
+    assert.notEqual(events.at(-1).properties.distinct_id, userId);
+    assert.doesNotMatch(JSON.stringify(events), /private|email.test/);
 });

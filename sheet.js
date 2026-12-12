@@ -23,7 +23,7 @@
     let step = 'email';
     let busy = false;
     let onSignedIn = null;
-    let checkoutPrompt = false;
+    let signInPrompt = false;
     let opener = null;
     let revision = 0;
 
@@ -83,7 +83,8 @@
     function open(options) {
         revision += 1;
         onSignedIn = options.onSignedIn || null;
-        checkoutPrompt = Boolean(options.plan);
+        signInPrompt = true;
+        window.SpeechBilling?.track('sign_in_view');
         opener = document.activeElement;
         behind.forEach((el) => { el.inert = true; });
         title.textContent = options.title || 'Create account to purchase';
@@ -105,9 +106,9 @@
 
     function close() {
         if (sheet.hidden) return;
-        if (checkoutPrompt) {
-            checkoutPrompt = false;
-            window.SpeechBilling?.track('checkout_sign_in_dismiss');
+        if (signInPrompt) {
+            signInPrompt = false;
+            window.SpeechBilling?.track('sign_in_cancel', { stage: step });
         }
         revision += 1;
         sheet.classList.remove('open');
@@ -150,8 +151,10 @@
         const submittedRevision = revision;
         try {
             if (step === 'email') {
+                window.SpeechBilling?.track('code_request', { stage: 'email' });
                 await account.requestCode(email);
                 if (submittedRevision !== revision) return;
+                window.SpeechBilling?.track('code_sent', { stage: 'email' });
                 showStep('code', true);
                 setBusy(false);
                 codeField.focus();
@@ -161,12 +164,14 @@
             // Closing the sheet cancels checkout even if email verification
             // finishes afterwards. The account may still have signed in.
             if (submittedRevision !== revision) return;
+            window.SpeechBilling?.track('sign_in_complete', { stage: 'code' });
             const done = onSignedIn;
-            checkoutPrompt = false;
+            signInPrompt = false;
             close();
             if (done) done();
         } catch (err) {
             if (submittedRevision !== revision) return;
+            window.SpeechBilling?.track('sign_in_error', { stage: step });
             status.textContent = err.message;
             setBusy(false);
             (step === 'code' ? codeField : emailField).focus();

@@ -1,104 +1,76 @@
 # Speech Count analytics
 
-## Turn on collection
+## Release context
 
-1. Use a dedicated Speech Count project. In the Netlify production environment set
-   `POSTHOG_PUBLIC_TOKEN` (public project token starting with `phc_`) and
-   `POSTHOG_REGION` (`us` or `eu`) for **Builds and Functions**. Never use a personal API key.
-   Set the same two variables in the iOS release build environment before
-   `npm run build && npx cap copy ios`. Archive the resulting app in Xcode.
-   Use a separate test project for development iOS builds.
-2. Set a high-entropy random `REVENUECAT_WEBHOOK_SECRET` for production **Functions only**.
-   Deploy the site including the revised policies and the function. Configure a
-   RevenueCat production webhook for Speech Count's App Store and web apps at
-   `https://speechcount.com/api/revenuecat` with Authorization set to
-   `Bearer <the same secret>`. Restrict this webhook to this app's products.
-   Keep the secret out of source control and the app. Test notifications return
-   204 without adding events. Check production delivery history for failed requests.
-3. Confirm one page view on each of Board, Students and Account in both builds.
-   Test the Account toggle, returning from background, dismissing sign-in, and cancelling checkout.
-   Compare a real production transaction and cancellation against RevenueCat using event
-   time, platform and event type. Confirm resending the same notification leaves
-   the distinct event count unchanged. Do not buy or cancel a real plan solely for QA.
+[Core & Experiments](https://us.posthog.com/project/640603/dashboard/2160089)
+uses the existing US PostHog project. Its RevenueCat integration already sends
+billing events. Keep that single feed. The app never emits a sale.
 
-Without the public configuration, PostHog client capture is off. The web client runs
-only on HTTPS speechcount.com and www.speechcount.com. Native capture requires the
-Capacitor iOS bridge at capacitor://localhost. Google Analytics remains web-only.
-No automatic DOM collection, session recording, student hashes, campaign values,
-login identities or error text are sent to PostHog. Usage is best effort, so offline
-devices, blockers and opt-outs reduce coverage. No historical backfill is performed.
+On December 12, 2026 the live Netlify site was pinned to a manual deploy
+(`6b0f0b69935dcd5a30519761`) with no Git SHA. It already included PostHog,
+a traffic policy, demo and history code and newer checkout behavior absent
+from GitHub master. **Reconcile this branch with the release source before
+publishing.** A full deployment of this checkout could remove those changes.
+Check the iOS source and release pipeline separately. Review App Store Connect
+privacy answers for linked product interactions and device identifiers because
+the signed-in app can associate them with a Support ID.
 
-## Dashboard definitions
+## Build and verify
 
-Use **platform** (web or ios) and **page** (board, students or account) on device events.
-Use a funnel within one visit for paywall_view → paywall_cta_click → begin_checkout
-→ checkout_return with result=active on the last step. Use the first three steps for
-the web plan experiment, grouping by variant_id. Compare placement (inline, sticky,
-video) on clicks. The video-specific events describe a subset of select_plan and
-paywall_cta_click. Do not add them to the general totals. Board activation is the
-first board_count per document, regardless of how many trials follow.
+1. Set `POSTHOG_PUBLIC_TOKEN` to the existing publishable project token
+   and `POSTHOG_REGION=us` in the build environment for both web and iOS.
+   Never put a personal API key in the app. The build reads process environment
+   variables. Without the token it omits the SDK and preserves web GA.
+2. Preserve the production `/api/analytics-policy` service and existing exclusions.
+   The compatible implementation in this checkout uses comma-separated
+   `ANALYTICS_EXCLUDED_IPS` and `ANALYTICS_EXCLUDED_USER_IDS` in the Functions
+   environment. Verify the release service's configuration before any replacement.
+   These lists stay on the server. Policy failures suppress tracking.
+3. Run `npm ci`, `node --test tests/* scripts/check-analytics.cjs`,
+   `node scripts/check-plan-experiment.cjs`, `node scripts/checks.cjs`
+   and `npm run build`. For iOS run `npx cap copy ios` after the configured
+   build. Use a separate analytics project for test builds.
+4. Check a physical device and the production web release after rollout. Verify
+   one app_open and one $pageview per screen load, a $pageleave on navigation,
+   the Account opt-out, and sign-in and sign-out across screens. Test a single
+   inline, sticky and video purchase attempt. Check real billing activity in
+   RevenueCat against the dashboard. Never purchase or cancel a live plan for QA.
 
-- checkout_blocked identifies sign_in, store_unavailable, preflight or already_active.
-  A sign-in prompt can still lead to checkout. checkout_sign_in_dismiss counts its dismissal.
-- checkout_cancel means the store checkout was dismissed. checkout_error means the
-  store reported an error. A manage_subscription_click only opens billing settings.
-- checkout_return measures access after the store responds. Restores, prior access
-  and renewals are separate. Use server events for sales. There is deliberately
-  no customer-level join from usage to billing, so exclude source=revenuecat
-  from user counts and retention reports.
+## Interpreting the dashboard
 
-### Bounce rate by platform
+The added tables default to 28 days and respect dashboard date filters.
+They preserve the existing owner and test exclusions. Client events use
+platform (web or ios), page and instrumentation_version=posthog_v1.
 
-A visit is a browser tab or app session with a 30-minute inactivity cutoff.
-Count a bounce after one screen view without a recorded interaction or ten seconds
-of visible time. The first trusted click also emits visit_engaged. This definition
-uses app events and does not require an unload request. Exclude unfinished sessions.
-Use this SQL insight as a starting point and verify it against the project's event data.
+- **Purchase clicks** counts paywall_cta_click once per button activation.
+  Video clicks are a subset of that total. Repeated clicks can exceed the
+  number of visits. The columns count visits independently by page.
+  A sign-in retry does not trigger another click.
+- **Interruptions** distinguishes closing the sign-in sheet, dismissing store
+  checkout, errors and pending access. Opening subscription settings does
+  not demonstrate a cancellation. Zero recorded events can reflect missing
+  instrumentation.
+- **RevenueCat** counts distinct billing notifications by store, using insert_id
+  and falling back to the event UUID. Paid starts and lifetime purchases are
+  sales. Renewals are separate. Gross adds positive sales and renewal revenue
+  before fees. Voluntary cancellations require UNSUBSCRIBE. Expiration and
+  negative adjustments are separate. Reconcile refunds and net proceeds with
+  the provider.
+- **Paid sales missing app confirmation** looks for checkout_complete with
+  the same pseudonymous Support ID within an hour of a sale, in the selected
+  date window. This check cannot prove why an event was missed. Never infer
+  lost revenue from a missing app event.
+- **Estimated bounce rate** uses visits with exactly one app_open and no
+  measured action, after 30 minutes of inactivity. Automatic paywall views,
+  page views and page exits are excluded from actions. Historical versions
+  did not report visible time. This branch adds visit_engaged after ten visible
+  seconds or a trusted click. Expect the estimate to change during rollout.
+- **Board use** measures the first tally per board load in this version.
+  Earlier versions recorded each tap. Compare unique users or sessions across
+  releases, never raw board_count volume.
 
-```sql
-SELECT platform, count() AS visits,
-       countIf(views = 1 AND actions = 0) AS bounces,
-       round(100.0 * countIf(views = 1 AND actions = 0) / count(), 2) AS bounce_pct
-FROM (
-    SELECT properties.platform AS platform, properties.$session_id AS visit_id,
-           countIf(event = '$pageview') AS views,
-           countIf(event != '$pageview') AS actions
-    FROM events
-    WHERE timestamp >= now() - INTERVAL 31 DAY
-      AND properties.$session_id IS NOT NULL AND properties.page IN ('board', 'students', 'account')
-    GROUP BY platform, visit_id
-    HAVING views > 0 AND min(timestamp) >= now() - INTERVAL 30 DAY
-       AND max(timestamp) < now() - INTERVAL 30 MINUTE
-)
-GROUP BY platform
-```
-
-### Purchases and subscription changes
-
-Count distinct notifications, never unique customers. The webhook creates a stable
-event UUID for retries and a different anonymous ID for each notification. It ignores
-sandbox and promotional events. The mapping assumes the current two offers, monthly
-and non-renewing lifetime. Review it before adding other products.
-
-```sql
-SELECT toDate(timestamp) AS day, properties.platform AS platform, event,
-       count(DISTINCT properties.billing_event_id) AS notifications
-FROM events
-WHERE properties.source = 'revenuecat' AND timestamp >= now() - INTERVAL 30 DAY
-GROUP BY day, platform, event
-ORDER BY day DESC, platform, event
-```
-
-Purchase includes initial purchases, lifetime sales and trial conversions.
-Subscription renewals are separate. Only UNSUBSCRIBE cancellations without a
-negative price count as subscription_cancelled. Negative-price cancellations
-are purchase_refunded. Other reasons go to billing_cancellation. Expiration,
-uncancellation and billing issues have their own events. Use RevenueCat for
-financial reconciliation, including refunds without an explicit negative price.
-Do not sum amount_usd across lifecycle events.
-
-## Local verification
-
-Run `node --test tests/* scripts/check-analytics.cjs`, `node scripts/check-plan-experiment.cjs`,
-`node scripts/checks.cjs` and `npm run build`. The automated tests use intercepted
-requests and simulated store results. They cannot verify live ingestion or App Store delivery.
+The privacy notice describes Support ID linkage and separate billing reporting.
+The SDK strips automatic URLs, profile properties and arbitrary input. Screen
+recording, automatic form capture and automatic click capture stay disabled.
+See [PostHog sessions](https://posthog.com/docs/data/sessions) and
+[the capture API](https://posthog.com/docs/api/capture).

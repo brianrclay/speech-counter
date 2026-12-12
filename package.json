@@ -13,11 +13,13 @@
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/share": "^8.0.1",
     "@netlify/blobs": "^10.7.13",
-    "@revenuecat/purchases-capacitor": "^13.5.1"
+    "@revenuecat/purchases-capacitor": "^13.5.1",
+    "posthog-js": "1.435.6"
   },
   "devDependencies": {
     "@capacitor/android": "^8.5.2",
     "@capacitor/cli": "^8.5.2",
-    "@capacitor/ios": "^8.5.2"
+    "@capacitor/ios": "^8.5.2",
+    "jsdom": "^26.1.0"
   }
 }

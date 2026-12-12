@@ -771,6 +771,7 @@
             });
             selectPlan(selectedPackage);
         }).catch(() => {
+            billing.track('plans_error', { source: 'students' });
             // Prices stay at their defaults; buttons still try the store on tap.
             pricesLoaded = false;
         });

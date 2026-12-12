@@ -130,41 +130,45 @@
             Apple's or Google's policies and your device settings.
         </p>
 
-        <h2>Analytics</h2>
+        <h2>Usage analytics</h2>
         <p>
-            We use PostHog on the web and iOS to see which screens people open, whether they interact
-            with them, which features and plans they choose, and where they leave checkout. For example,
-            we record when someone starts using the tally board without recording individual trials or
-            results. Usage events include the platform, time, a random identifier stored in your browser or
-            app, and a visit identifier. We do not send PostHog your name, email, account ID, student
-            details, notes, or form contents. We do not record your screen.
+            We use PostHog to measure feature use and purchase funnels on the web and in updated
+            iOS/Android apps. We send predefined event names such as opening the app, using a tally
+            button, viewing a Pro offer, selecting a plan, and starting or completing checkout.
+            We record page views and exits, navigation choices and whether a visit includes an
+            interaction or at least ten seconds of visible time.
+            These events include the platform, page, plan, and experiment assignment when applicable.
+            Student names, targets, tallies, results, notes, email addresses, sign-in codes, and tokens
+            are never included. Session recording and automatic form and click capture are disabled.
         </p>
         <p>
-            On the web we also use Google Analytics. Google may collect usage and interaction data,
-            campaign information, approximate location based on your IP address, browser and device type,
-            and a pseudonymous identifier. Google's advertising features are turned off. Like other web
-            services, our analytics providers receive network information such as your IP address when
-            your device connects.
+            PostHog uses a random device identifier. While you are signed in, your pseudonymous
+            Support ID connects your usage across devices and can connect it to RevenueCat purchase
+            records. Google Analytics continues to measure web usage separately, without your
+            Support ID or purchase revenue; it is not loaded in native apps. Advertising features
+            are disabled. We do not sell analytics data or use it for advertising.
         </p>
         <p>
-            To stop sending usage events from this browser or app, turn off <strong>Share usage analytics</strong>
-            on the Account page. This clears the PostHog usage identifier on this device. The setting
-            applies separately to each browser and installation. It does not delete events already sent.
+            You can stop usage analytics immediately on this device using the “Share usage analytics”
+            switch on the Account page. Billing records needed for purchases, restoration, refunds,
+            and subscriptions continue to be kept by the purchase providers independently of this switch.
+            See <a href="https://posthog.com/privacy" target="_blank" rel="noopener">PostHog’s privacy policy</a>
+            and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google’s privacy policy</a>.
         </p>
-        <p>
-            Separately, we use RevenueCat billing notifications to count purchases, renewals, cancellations,
-            refunds and expirations even when the app is closed. We send PostHog the event type, time,
-            platform, applicable plan and amount, and a code unique to each notification to avoid counting
-            it twice. We do not include transaction IDs or customer identifiers or link these reports
-            to device usage. Turning off usage analytics does not stop this separate billing reporting.
-        </p>
-        <p>
-            We do not sell this information or use it for advertising. See
-            <a href="https://posthog.com/privacy" target="_blank" rel="noopener">PostHog's Privacy Policy</a>,
-            <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy Policy</a>
-            and <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">how
-            Google uses information from sites and apps</a>.
-        </p>
+
+        <h2>Purchase analytics</h2>
+        <p>RevenueCat sends confirmed purchases, renewals, cancellations, refunds, product identifiers,
+            transaction identifiers, timestamps, store, currency, revenue, and pseudonymous customer IDs
+            to our PostHog project hosted in the United States. This lets us measure paid conversions and
+            revenue across the website and iOS. We may import verified historical production purchases
+            into those reports. Test, sandbox, and developer purchases are excluded from our business metrics.</p>
+        <p>Subscriber attributes are not enabled as PostHog person-profile properties. RevenueCat event
+            payloads may include subscriber attributes associated with a purchase. No student names,
+            student records, session notes, or exported files are included in purchase analytics.
+            The device's usage-analytics setting stops app usage events; confirmed billing events are
+            sent separately by RevenueCat. Contact us below for requests concerning those records.</p>
+        <p>Our hosting service checks the connection IP address to suppress developer traffic before
+            loading usage analytics. PostHog app usage events are configured without IP enrichment.</p>
 
         <h2>Data retention and your control</h2>
         <p>

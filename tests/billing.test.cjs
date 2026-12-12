@@ -143,10 +143,9 @@ test('checkout signals distinguish dismissal, failure, active returns and existi
     await d.billing.restore();
     assert.deepEqual(d.events.map(e => e.name), [
         'begin_checkout', 'checkout_cancel', 'begin_checkout', 'checkout_cancel',
-        'begin_checkout', 'checkout_error', 'begin_checkout', 'checkout_return',
+        'begin_checkout', 'checkout_error', 'begin_checkout', 'checkout_complete',
         'checkout_blocked', 'restore_purchases',
     ]);
-    assert.equal(d.events[7].fields.result, 'active');
     assert.equal(d.events[8].fields.reason, 'already_active');
     assert.doesNotMatch(JSON.stringify(d.events), /private|u_verified|teacher/);
 });

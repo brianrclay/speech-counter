@@ -269,8 +269,8 @@
             track('begin_checkout', fields);
             try {
                 const entitlement = remember(await impl.purchase(pkg));
-                // A store response is a funnel step. Only the webhook reports sales.
-                track('checkout_return', { ...fields, result: entitlement.active ? 'active' : 'inactive' });
+                // A store response is a funnel step. RevenueCat reports sales separately.
+                track(entitlement.active ? 'checkout_complete' : 'checkout_pending', fields);
                 return entitlement;
             } catch (err) {
                 if (cancelled(err)) {

@@ -22,9 +22,16 @@ for (const entry of entries) {
 console.log(`Built www/ from: ${entries.join(', ')}`);
 
 // The source and unconfigured builds make no PostHog requests.
-const config = require('../netlify/functions/lib/posthog.cjs')(process.env);
+const token = process.env.POSTHOG_PUBLIC_TOKEN;
+const region = process.env.POSTHOG_REGION;
+if (token && !/^phc_[A-Za-z0-9_-]+$/.test(token)) throw Error('Use a public PostHog project token');
+const config = token && ['us', 'eu'].includes(region) && { token, host: 'https://' + region + '.i.posthog.com' };
 if (config) {
+    fs.mkdirSync(path.join(outDir, 'vendor'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'node_modules/posthog-js/dist/array.js'), path.join(outDir, 'vendor/posthog.js'));
     const file = path.join(outDir, 'analytics.js');
     const source = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, source.replace('/* POSTHOG_CONFIG */ null', JSON.stringify(config)));
+} else if (process.env.NODE_ENV !== 'production') {
+    console.warn('PostHog disabled. Set POSTHOG_PUBLIC_TOKEN and POSTHOG_REGION to include the SDK.');
 }

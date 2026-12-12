@@ -34,7 +34,7 @@ Decide the sample size and minimum worthwhile lift before evaluating a winner;
 run across full weekly cycles and report uncertainty, not just which rate is
 larger. Check checkout-start rates as a secondary outcome. More clicks alone
 do not establish higher revenue. GA records usage and checkout activity. See
-[PostHog reporting](POSTHOG.md) for the separate billing webhook.
+[PostHog reporting](POSTHOG.md) for the existing RevenueCat integration.
 RevenueCat remains the source for
 purchases, renewals, refunds, and revenue. No purchase data or account-linked
 GA identifiers are synced between the services. There is no purchase-analytics

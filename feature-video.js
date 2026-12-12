@@ -147,7 +147,9 @@
                 if (price && pkg.price) price.textContent = pkg.price + (pkg.id === 'monthly' ? '/mo' : '');
             });
             select(selected);
-        } catch { /* The purchase handler provides a retryable status. */ }
+        } catch {
+            billing.track('plans_error', { source: 'board' });
+        }
     }
     async function purchase(id) {
         if (busy) return;
