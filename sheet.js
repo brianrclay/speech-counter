@@ -19,13 +19,26 @@
     const codeField = document.getElementById('sheet-code');
     const status = document.getElementById('sheet-status');
     const submit = document.getElementById('sheet-submit');
+    const reason = document.createElement('p');
+    reason.className = 'signin-status';
+    reason.textContent = 'Your email keeps Pro and your saved sessions available on your other devices. We’ll send a sign-in code; no password needed.';
+    planSlot.after(reason);
+    const changeEmail = document.createElement('button');
+    changeEmail.type = 'button';
+    changeEmail.className = 'link-btn';
+    changeEmail.textContent = 'Use a different email';
+    status.before(changeEmail);
 
     let step = 'email';
     let busy = false;
     let onSignedIn = null;
-    let signInPrompt = false;
     let opener = null;
     let revision = 0;
+    let closing = false;
+    let source;
+    function track(name, stage) {
+        window.SpeechBilling.track(name, { source, stage, platform: window.SpeechBilling.platform() });
+    }
 
     function reducedMotion() {
         return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -39,6 +52,7 @@
             el.classList.remove('step-enter');
         });
         submit.textContent = next === 'email' ? 'Continue' : 'Sign in';
+        changeEmail.hidden = next === 'email';
         if (!animate || reducedMotion()) return;
         const to = panel.offsetHeight;
         steps.find((el) => el.dataset.step === next).classList.add('step-enter');
@@ -81,10 +95,12 @@
     }
 
     function open(options) {
+        closing = false;
         revision += 1;
         onSignedIn = options.onSignedIn || null;
-        signInPrompt = true;
-        window.SpeechBilling?.track('sign_in_view');
+        source = options.source;
+        reason.hidden = !options.plan;
+        track('sign_in_view');
         opener = document.activeElement;
         behind.forEach((el) => { el.inert = true; });
         title.textContent = options.title || 'Create account to purchase';
@@ -104,16 +120,15 @@
         setTimeout(() => emailField.focus(), reducedMotion() ? 0 : 320);
     }
 
-    function close() {
-        if (sheet.hidden) return;
-        if (signInPrompt) {
-            signInPrompt = false;
-            window.SpeechBilling?.track('sign_in_cancel', { stage: step });
-        }
+    function close({ completed = false } = {}) {
+        if (sheet.hidden || closing) return;
+        closing = true;
+        if (!completed) track('sign_in_cancel', step);
         revision += 1;
         sheet.classList.remove('open');
         behind.forEach((el) => { el.inert = false; });
         const finish = () => {
+            if (!closing) return;
             sheet.hidden = true;
             sheet.style.top = '';
             sheet.style.height = '';
@@ -132,6 +147,14 @@
 
     document.getElementById('sheet-close').addEventListener('click', close);
     document.getElementById('sheet-backdrop').addEventListener('click', close);
+    changeEmail.addEventListener('click', () => {
+        revision += 1;
+        setBusy(false);
+        codeField.value = '';
+        status.textContent = '';
+        showStep('email', true);
+        emailField.focus();
+    });
 
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && !sheet.hidden) close();
@@ -151,10 +174,10 @@
         const submittedRevision = revision;
         try {
             if (step === 'email') {
-                window.SpeechBilling?.track('code_request', { stage: 'email' });
+                track('code_request', 'email');
                 await account.requestCode(email);
                 if (submittedRevision !== revision) return;
-                window.SpeechBilling?.track('code_sent', { stage: 'email' });
+                track('code_sent', 'email');
                 showStep('code', true);
                 setBusy(false);
                 codeField.focus();
@@ -164,14 +187,13 @@
             // Closing the sheet cancels checkout even if email verification
             // finishes afterwards. The account may still have signed in.
             if (submittedRevision !== revision) return;
-            window.SpeechBilling?.track('sign_in_complete', { stage: 'code' });
             const done = onSignedIn;
-            signInPrompt = false;
-            close();
+            track('sign_in_complete', 'code');
+            close({ completed: true });
             if (done) done();
         } catch (err) {
             if (submittedRevision !== revision) return;
-            window.SpeechBilling?.track('sign_in_error', { stage: step });
+            track('sign_in_error', step);
             status.textContent = err.message;
             setBusy(false);
             (step === 'code' ? codeField : emailField).focus();

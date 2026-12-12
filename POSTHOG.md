@@ -6,14 +6,20 @@
 uses the existing US PostHog project. Its RevenueCat integration already sends
 billing events. Keep that single feed. The app never emits a sale.
 
-On December 12, 2026 the live Netlify site was pinned to a manual deploy
-(`6b0f0b69935dcd5a30519761`) with no Git SHA. It already included PostHog,
-a traffic policy, demo and history code and newer checkout behavior absent
-from GitHub master. **Reconcile this branch with the release source before
-publishing.** A full deployment of this checkout could remove those changes.
-Check the iOS source and release pipeline separately. Review App Store Connect
-privacy answers for linked product interactions and device identifiers because
-the signed-in app can associate them with a Support ID.
+## Release baseline
+
+This branch includes the demo, shared history, billing and sign-in flows from
+[the repository’s reviewed frontend](https://github.com/brianrclay/speech-counter/commit/3907168).
+It preserves the Lifetime promo-code field from the live checkout. It excludes the
+post-Clear prompt and the review build's mock services.
+
+On December 12, 2026 Netlify served locked manual deploy `6b0f0b69935dcd5a30519761`
+without a Git SHA. Its `database-backup` function was absent from the repository's
+published history. Preserve the live backend and reconcile its data storage and
+backup functions before replacing the deployment. The GitHub project includes
+the Capacitor iOS shell. Confirm the signing and release version locally and
+review App Store Connect privacy answers for linked product interactions and
+device identifiers because the app can associate them with a Support ID.
 
 ## Build and verify
 
@@ -26,9 +32,7 @@ the signed-in app can associate them with a Support ID.
    `ANALYTICS_EXCLUDED_IPS` and `ANALYTICS_EXCLUDED_USER_IDS` in the Functions
    environment. Verify the release service's configuration before any replacement.
    These lists stay on the server. Policy failures suppress tracking.
-3. Run `npm ci`, `node --test tests/* scripts/check-analytics.cjs`,
-   `node scripts/check-plan-experiment.cjs`, `node scripts/checks.cjs`
-   and `npm run build`. For iOS run `npx cap copy ios` after the configured
+3. Run `npm ci`, `npm test` and `npm run build`. For iOS run `npx cap copy ios` after the configured
    build. Use a separate analytics project for test builds.
 4. Check a physical device and the production web release after rollout. Verify
    one app_open and one $pageview per screen load, a $pageleave on navigation,

@@ -8,7 +8,7 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const outDir = path.join(root, 'www');
 
-const entries = ['index.html', 'students.html', 'account.html', 'privacy.html', 'support.html', 'terms.html', 'analytics.js', 'main.js', 'feature-video.js', 'students.js', 'account-page.js', 'sheet.js', 'store.js', 'billing.js', 'account.js', 'sync.js', 'swipe.js', 'css', 'assets'];
+const entries = ['index.html', 'students.html', 'account.html', 'demo.html', 'demo.js', 'student-history.js', 'privacy.html', 'support.html', 'terms.html', 'analytics.js', 'main.js', 'feature-video.js', 'students.js', 'account-page.js', 'sheet.js', 'store.js', 'billing.js', 'account.js', 'sync.js', 'swipe.js', 'css', 'assets'];
 
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
@@ -19,6 +19,8 @@ for (const entry of entries) {
     fs.cpSync(src, path.join(outDir, entry), { recursive: true });
 }
 
+require('./native-links.cjs').prepareNativeLinks(outDir);
+
 console.log(`Built www/ from: ${entries.join(', ')}`);
 
 // The source and unconfigured builds make no PostHog requests.
@@ -28,7 +30,7 @@ if (token && !/^phc_[A-Za-z0-9_-]+$/.test(token)) throw Error('Use a public Post
 const config = token && ['us', 'eu'].includes(region) && { token, host: 'https://' + region + '.i.posthog.com' };
 if (config) {
     fs.mkdirSync(path.join(outDir, 'vendor'), { recursive: true });
-    fs.copyFileSync(path.join(root, 'node_modules/posthog-js/dist/array.js'), path.join(outDir, 'vendor/posthog.js'));
+    fs.copyFileSync(path.join(root, 'node_modules/posthog-js/dist/array.no-external.js'), path.join(outDir, 'vendor/posthog.js'));
     const file = path.join(outDir, 'analytics.js');
     const source = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, source.replace('/* POSTHOG_CONFIG */ null', JSON.stringify(config)));

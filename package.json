@@ -4,6 +4,7 @@
   "private": true,
   "description": "Count speech as it happens",
   "scripts": {
+    "test": "node --test tests/* scripts/check-analytics.cjs && node scripts/check-plan-experiment.cjs && node scripts/check-purchase-ui.cjs && node scripts/check-native-navigation.cjs && node scripts/checks.cjs",
     "build": "node scripts/build.js",
     "sync": "npm run build && npx cap sync"
   },

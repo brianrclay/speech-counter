@@ -6,6 +6,7 @@ const path = require('node:path');
 
 function sheetFixture() {
     const nodes = new Map();
+    const events = [];
     function node(id) {
         if (!nodes.has(id)) nodes.set(id, {
             hidden: id === 'sheet', value: 'teacher@example.com', style: {}, dataset: {},
@@ -13,22 +14,23 @@ function sheetFixture() {
             addEventListener(name, callback) { this.listeners[name] = callback; },
             querySelector: node,
             querySelectorAll: () => ['email', 'code'].map((step) => ({ ...node(step), dataset: { step } })),
-            replaceChildren() {}, focus() {}, checkValidity: () => true,
+            after() {}, before() {}, replaceChildren() {}, focus() {}, checkValidity: () => true,
         });
         return nodes.get(id);
     }
     let completeVerification;
     const verified = new Promise((resolve) => { completeVerification = resolve; });
     const window = {
+        SpeechBilling: { track: name => events.push(name), platform: () => 'web' },
         SpeechAccount: { requestCode: async () => {}, verifyCode: () => verified },
         matchMedia: () => ({ matches: true }),
     };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'sheet.js'), 'utf8'), {
-        window, document: { getElementById: node, querySelectorAll: () => [], addEventListener() {} },
+        window, document: { createElement: node, getElementById: node, querySelectorAll: () => [], addEventListener() {} },
         setTimeout: (callback) => callback(),
     });
     return {
-        sheet: window.SpeechSheet,
+        events, sheet: window.SpeechSheet,
         submit: () => node('sheet-form').listeners.submit({ preventDefault() {} }),
         enterEmail: () => { node('sheet-email').value = 'teacher@example.com'; },
         completeVerification,
@@ -45,6 +47,7 @@ test('verified email continues checkout once', async () => {
     f.completeVerification();
     await pending;
     assert.equal(checkouts, 1);
+    assert.deepEqual(f.events, ['sign_in_view', 'code_request', 'code_sent', 'sign_in_complete']);
 });
 
 test('dismissing verification never starts checkout when sign-in completes later', async () => {
@@ -58,4 +61,5 @@ test('dismissing verification never starts checkout when sign-in completes later
     f.completeVerification();
     await pending;
     assert.equal(checkouts, 0);
+    assert.deepEqual(f.events, ['sign_in_view', 'code_request', 'code_sent', 'sign_in_cancel']);
 });
